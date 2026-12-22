@@ -16,7 +16,7 @@ python3.11 -m venv .venv && .venv/bin/pip install -r basilisk/requirements.txt
 cd viewer && python3 -m http.server 8765                    # then open http://localhost:8765
 ```
 
-A 48 h run takes about 17 minutes on one core. Runs are independent, so several can go in
+A 48 h run takes about 17 minutes on one free core (about 30 minutes with 14 runs in parallel). Runs are independent, so several can go in
 parallel (set `OMP_NUM_THREADS=1` for each). `--set section.key=value` overrides any
 configuration value for one run.
 
@@ -142,9 +142,36 @@ on +Z, a 135° panel sees the Sun at 45° incidence (cos 45° = 0.71 of the 90°
 `panel_angles_deg` (four values for +X, +Y, −X, −Y) and `hinge_end` to match the hardware.
 `geometry.failed_panels` runs the cases with one or more panels that never deploy.
 
+## What the runs show
+
+- **Imaging is limited by banding.** The worst capture changes rate by 4.17 mdeg/s over the
+  7.12 s band window, against a 5 mdeg/s limit (about 17 % margin). The fine-pointing gains
+  (`fsw.fine_servo_ki = 0.006`, `fine_servo_p_scale = 1.5`) and the 30 s settle wait are what hold
+  it there. With the old Ki = 0.05 the rate loop rang with a 6.5 s period, about the same as the
+  band window, and captures failed. See `docs/governing_equations.md` §8.
+- **Attitude knowledge** is 0.15–0.4° while the fine Sun sensor sees the Sun, and 1.58° at the
+  95th percentile overall (gyro and magnetometer only), which is above the 1° pointing limit.
+  Captures only pass when the Sun is in the fine sensor's view.
+- **Downlink is the bottleneck.** One station returns about 0.5 GB a day. The camera produces
+  about 46 MB/s raw while imaging, so a 100 km scene in 32 bands is 409 MB on air. With the
+  default targets, stored data grows by about 0.3 GB a day. Imaging over India also cuts the
+  daytime Pilani passes short.
+- **Power** closes with a small margin: 6.28 W generated and 5.90 W used on average, with the
+  battery at 80 % or above.
+- **Faults** follow the PDR v2 fault table. The gaps are the detumble exit (below) and the
+  two-wheel case, where SAFE_SUN never settles and the PDR defines no mode.
+
+## Camera data sources
+
+The camera values in `config/sim.cfg` are marked `[S]` with their source in the Simera
+xScape50 documents: ICD 055320 (optics, bands, power, thermal), User Manual 055303 (operation,
+start-up, band alignment) and Control and Data ICD 051715 (LVDS read-out, commands). Values these
+documents do not give are marked `[A]` (assumed): the 128 GB camera storage, the compression
+ratios (from PDR v2) and roll off nadir. The ICD requires nadir pointing, so the sim uses 0°.
+
 ## Known limits
 
-- The coarse Sun sensors have no albedo input, and with one sensor per face SAFE_SUN settles about 13° off the Sun (only the +Z sensor sees it inside that cone).
+- The coarse Sun sensors have no albedo input. With one sensor per face (80° field), SAFE_SUN settles about 13° off the Sun, because only one sensor sees it near the target attitude.
 - The atmosphere is a static exponential table (use `density_scale` for solar maximum).
 - Wheels are balanced unless `basilisk.rw_jitter` is on; the structure is rigid.
 - The EPS ends detumble on the BNO055 gyro reading, which includes its bias; the true rate can be slightly above 0.5 °/s at the exit.
