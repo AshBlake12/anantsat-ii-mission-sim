@@ -164,8 +164,9 @@ display only: power, drag and inertia use `[geometry]` and `[mass_budget]`. The 
 faces +Y in model C and -Y in models A, B and D. In model E the flap opens 90 degrees and the patch
 faces -Z, like the camera. `flightplan.sband_deploy_s` adds the flap to the release sequence. The view shows a note when `antenna_axis` differs.
 
-`freecad.cmd tools/export_cad.py` makes `viewer/models/*.glb` again from the CAD folder `../AnantSAT-II_CubeSat`.
-The camera shape comes from a supplier STEP file, so check the supplier's terms before you publish the models.
+`viewer/models/*.glb` are display meshes only. The CAD itself is not in this repository.
+`freecad.cmd tools/export_cad.py` makes the meshes again from the CAD folder `../AnantSAT-II_CubeSat`.
+The camera mesh comes from a simplified Simera Sense xScape50 STEP file.
 
 ## Panel angle convention
 

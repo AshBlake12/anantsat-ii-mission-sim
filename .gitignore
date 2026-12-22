@@ -7,5 +7,9 @@ docs/*.zip
 viewer/sim_data_bsk.js
 output_bsk/
 __pycache__/
-# CAD meshes: contain the supplier camera shape; this repository is public
-viewer/models/
+# CAD source files: only the display meshes in viewer/models/ belong here
+*.FCStd
+*.FCStd1
+*.brep
+*.step
+*.stp
