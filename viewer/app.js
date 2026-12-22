@@ -8,7 +8,8 @@
 // Figures follow a pgfplots/TikZ look: boxed axes with inward ticks on all four
 // sides, hairline grid, serif labels, a legend under the axis and one y scale
 // per figure (quantities with different units get their own figure).
-import { AttitudeView } from './attitude.js';
+import { AttitudeView, MODELS } from './attitude.js';
+import { Sites, readRows } from './sites.js';
 import { OrbitView } from './orbit3d.js';
 
 // ------------------------------------------------------------------ palette
@@ -80,9 +81,9 @@ const ROWS = [
     ['Detumble exit, °/s', 'flightplan.detumble_exit_deg_s'], ['Release seed', 'flightplan.release_seed'], ['Commissioning, h', 'flightplan.commissioning_hours']] },
   { name: 'Link and ground', fields: [
     ['PA RF, W', 'link.tx_power_w'], ['Coding', 'link.coding', 'sel', ['turbo_1_2', 'turbo_1_3', 'ldpc_7_8', 'conv_rs', 'uncoded']],
-    ['Symbol rate, Msps', 'link.max_symbol_rate_msps'], ['Antenna gain, dBi', 'link.antenna_gain_dbi'], ['G/T, dB/K', 'link.gs_g_over_t_dbk'],
-    ['Min. elevation, °', 'link.min_elevation_deg'], ['Rates, Mbps', 'link.rates_mbps', 'wide'], ['Station lat, °', 'ground_station.lat_deg'],
-    ['Station lon, °', 'ground_station.lon_deg'], ['Priority', 'link.priority', 'sel', ['imaging', 'downlink']]] },
+    ['Symbol rate, Msps', 'link.max_symbol_rate_msps'], ['Antenna gain, dBi', 'link.antenna_gain_dbi'], ['Beam width, °', 'link.antenna_hpbw_deg'],
+    ['G/T, dB/K', 'link.gs_g_over_t_dbk'], ['Min. elevation, °', 'link.min_elevation_deg'], ['Rates, Mbps', 'link.rates_mbps', 'wide'],
+    ['Patch release, s', 'flightplan.sband_deploy_s'], ['Priority', 'link.priority', 'sel', ['imaging', 'downlink']]] },
 ];
 
 function iniGet(text, sec, key) {
@@ -116,7 +117,45 @@ function iniSet(text, sec, key, val) {
   return lines.join('\n');
 }
 
-let cfgText = '', cfgDefault = '';
+// S-band patch options. mass: the "S-band patch antenna" line of [mass_budget]; cad: model of the Attitude tab.
+const PATCH_KEY = 'S-band patch antenna';
+const PATCHES = {
+  flap: { name: 'Deployable flap, faces −Z like the camera', cad: 'E', axis: '-Z', gain: 6.3, hpbw: 70, deploy: 60, mass: '0.05, 0, 0.0996, -0.163, 0.060, 0.080, 0.005' },
+  side: { name: 'Fixed on the +Y side', cad: 'C', axis: '+Y', gain: 6.3, hpbw: 70, deploy: 0, mass: '0.05, 0, 0.050, -0.115, 0.080, 0.005, 0.080' },
+  array: { name: 'PDR array on the panel backs, faces −Z', axis: '-Z', gain: 5.0, hpbw: 17.2, deploy: 0, mass: '0.05, 0.025, 0.025, -0.168, 0.05, 0.05, 0.005' },
+};
+function patchOf(text) {
+  const get = (s, k) => iniGet(text, s, k), num = (s, k) => +(get(s, k) ?? 0);
+  return Object.keys(PATCHES).find(k => {
+    const p = PATCHES[k];
+    return get('attitude', 'antenna_axis') === p.axis && num('link', 'antenna_gain_dbi') === p.gain
+      && num('link', 'antenna_hpbw_deg') === p.hpbw && (num('flightplan', 'sband_deploy_s') > 0) === (p.deploy > 0);
+  }) || 'custom';
+}
+function setPatch(key) {
+  const p = PATCHES[key];
+  if (!p) return;
+  let t = currentConfig();
+  for (const [s, k, v] of [['attitude', 'antenna_axis', p.axis], ['link', 'antenna_gain_dbi', p.gain], ['link', 'antenna_hpbw_deg', p.hpbw],
+    ['flightplan', 'sband_deploy_s', p.deploy], ['mass_budget', PATCH_KEY, p.mass]]) t = iniSet(t, s, k, v);
+  setConfig(t);
+  if (p.cad) showCad(p.cad);
+}
+function showCad(k) {
+  localStorage.setItem('cad-model', k);
+  if (views.attitude.v) { $('cad-model').value = k; views.attitude.v.setModel(k); if (D) views.attitude.notes(); }
+}
+
+let cfgText = '', cfgDefault = '', sites = null, engines = null;
+// The configuration text with every form entry in it, and the form from a configuration text
+function currentConfig() { cfgText = configFromInputs($('adv').value || cfgText); $('adv').value = cfgText; return cfgText; }
+function setConfig(text) {
+  cfgText = text; $('adv').value = text;
+  inputsFromConfig(text); sites.load(text); $('patch').value = patchOf(text);
+  const start = iniGet(text, 'flightplan', 'start') || 'mission';
+  document.querySelectorAll('[data-flight]').forEach(b => b.classList.toggle('on', b.dataset.flight === start));
+  schedulePlan();
+}
 const fieldEls = [];
 function buildInputs() {
   const host = $('inputs');
@@ -170,6 +209,11 @@ function configFromInputs(text) {
     const [sec, key] = k.split('.');
     text = iniSet(text, sec, key, arr.join(', '));
   }
+  text = sites.write(text);
+  // the C++ engine knows one station only: the first one in the list
+  const gs = readRows(text, 'ground_stations').find(r => r.on);
+  if (gs) for (const [k, v] of [['name', gs.name], ['lat_deg', gs.lat], ['lon_deg', gs.lon], ['alt_m', gs.x]])
+    if (iniGet(text, 'ground_station', k) !== v) text = iniSet(text, 'ground_station', k, v);
   return text;
 }
 
@@ -218,11 +262,11 @@ function sampleAt(fi) {
   const i = f < 0.5 ? i0 : i1;
   const gsEci = rotZ(D.stEcef[stIdx(i)], gmst);
   return {
-    i, fi, r, v: D.v[i], q, gmst, sun: [c.sx[i], c.sy[i], c.sz[i]], sunfrac: L('sunfrac'),
+    i, fi, t: L('t'), r, v: D.v[i], q, gmst, sun: [c.sx[i], c.sy[i], c.sz[i]], sunfrac: L('sunfrac'),
     gsDir: [gsEci[0] - r[0], gsEci[1] - r[1], gsEci[2] - r[2]], gsEl: L('gs_el'), linkRate: c.link_rate[i],
     mode: c.mode[i], imager: c.imager[i], color: D.colors[i],
     faceP: D.faceKeys.map(k => c[k][i]), facePmax: D.facePmax,
-    deployed: !D.m.launch || c.t[i] >= D.m.t_deploy, mtq: [c.mtq_x[i], c.mtq_y[i], c.mtq_z[i]],
+    mtq: [c.mtq_x[i], c.mtq_y[i], c.mtq_z[i]],
   };
 }
 
@@ -338,8 +382,15 @@ views.attitude = {
       $('frame-btn').textContent = f === 'lvlh' ? 'Frame: LVLH' : 'Frame: inertial';
     };
     $('cam-btn').onclick = () => this.v.resetCamera();
+    const sel = $('cad-model');
+    sel.innerHTML = Object.entries(MODELS).map(([k, m]) => `<option value="${k}">${esc(m.name)}</option>`).join('');
+    const saved = localStorage.getItem('cad-model');
+    if (saved in MODELS) this.v.modelKey = saved;
+    sel.value = this.v.modelKey;
+    sel.onchange = () => { localStorage.setItem('cad-model', sel.value); this.v.setModel(sel.value); this.notes(); };
   },
-  data() { this.v.build(D.m); },
+  notes() { $('cad-notes').innerHTML = this.v.notes().map(n => `<p>${esc(n)}</p>`).join(''); },
+  data() { this.v.build(D.m); this.notes(); },
   frame(s) {
     this.v.update(s);
     this.v.render();
@@ -915,10 +966,82 @@ function setStatus(msg, err = false) { $('status').textContent = msg; $('status'
 let toastT = 0;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
 
+// ---- pass planner: windows for the sites and stations, a moment after the last edit (Basilisk server only)
+let planT = 0, planSeq = 0;
+function schedulePlan() {
+  clearTimeout(planT);
+  if (!engines) {
+    if (serverMode && readRows(cfgText, 'ground_stations').filter(r => r.on).length > 1) sites.setPlan(null, 'The C++ engine uses the first station only');
+    return;
+  }
+  const bad = sites.problem();
+  $('run').disabled = !!bad;
+  if (bad) { planSeq++; sites.setPlan(null, bad); return; }
+  sites.setPlan(null, 'Finding passes…');
+  planT = setTimeout(async () => {
+    const seq = ++planSeq;
+    try {
+      const j = await post('api/plan', currentConfig());
+      if (seq !== planSeq) return;
+      const n = k => j.tasks.filter(t => t.type === k).length;
+      sites.setPlan(j, `${n('imaging')} imaging windows and ${n('downlink')} downlink windows in ${fmt(j.hours, 0)} h`);
+    } catch (e) { if (seq === planSeq) sites.setPlan(null, 'Plan: ' + e.message); }
+  }, 700);
+}
+async function post(url, body = '') {
+  const r = await fetch(url, { method: 'POST', body }), j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+// ---- runs on the Basilisk server: start, progress, open
+let myRun = null, runsT = 0;
+async function startRun() {
+  const text = currentConfig(), on = k => readRows(text, k).filter(r => r.on).length;
+  $('run').disabled = true;
+  setStatus('Checking the configuration…');
+  try {
+    const name = $('runname').value.trim() || `${iniGet(text, 'flightplan', 'start')}-${iniGet(text, 'simulation', 'duration_hours')}h-${on('targets')}sites-${on('ground_stations')}gs`;
+    myRun = (await post(`api/run?where=${$('where').value}&name=${encodeURIComponent(name)}`, text)).id;
+    setStatus('Started. The run opens here when it is done.');
+  } catch (e) { setStatus('Error: ' + e.message, true); }
+  $('run').disabled = !!sites.problem();
+  pollRuns();
+}
+async function pollRuns() {
+  clearTimeout(runsT);
+  let list = [];
+  try { list = await (await fetch('api/runs')).json(); } catch (e) { runsT = setTimeout(pollRuns, 8000); return; }
+  const live = list.filter(r => r.state === 'running');
+  const where = id => engines.find(e => e.id === id)?.name || '';
+  $('runs').innerHTML = list.slice(0, 14).map(r => `<div class="runrow" data-id="${esc(r.id)}"><b>${esc(r.id)}</b>`
+    + (r.state === 'running' ? `<progress max="1" value="${r.frac}"></progress><span>${esc(r.note)} · ${esc(where(r.where))} · ${fmt(r.elapsed_s / 60, 0)} min</span><button data-run="cancel">Stop</button>`
+      : r.state === 'done' ? `<span>${new Date(r.saved * 1000).toLocaleString()}</span><button data-run="open">Open</button>`
+        : `<span class="err">${esc(r.state)}${r.note ? ': ' + esc(r.note) : ''}</span>`) + '</div>').join('') || '<div class="runrow">No runs yet</div>';
+  const mine = list.find(r => r.id === myRun);
+  if (mine && mine.state !== 'running') {
+    myRun = null;
+    if (mine.state === 'done') openRun(mine.id, false); else setStatus(`Run ${mine.state}${mine.note ? ': ' + mine.note : ''}`, mine.state === 'failed');
+  }
+  if (live.length) runsT = setTimeout(pollRuns, 2000);
+}
+// inputs: also put the run's configuration back in the form
+async function openRun(id, inputs = true) {
+  setStatus(`Opening ${id}…`);
+  try {
+    const r = await fetch(`runs/${id}/sim_data_bsk.js`);
+    if (!r.ok) throw new Error(r.statusText);
+    const { sim, con } = parseRunFile(await r.text());
+    simT = 0; load(sim, con);
+    if (inputs && sim.meta.config) setConfig(sim.meta.config); else sites.draw();
+    setStatus(`Showing ${id}`);
+  } catch (e) { setStatus(`Could not open ${id}: ${e.message}`, true); }
+}
+
 async function runEngine() {
-  cfgText = configFromInputs($('adv').value || cfgText);
-  $('adv').value = cfgText;
-  if (!serverMode) { setStatus('Opened as a file. Start the engine with  ./build/cubesat_sim --serve  and open http://127.0.0.1:8080', true); return; }
+  if (engines) return startRun();
+  currentConfig();
+  if (!serverMode) { setStatus('Opened as a file. Start the server with  .venv/bin/python basilisk/serve.py  and open http://127.0.0.1:8080', true); return; }
   $('run').disabled = true;
   setStatus('Running the engine…');
   const t0 = performance.now();
@@ -1145,15 +1268,33 @@ function frame(now) {
 async function init() {
   if (SOLO) { document.body.classList.add('solo'); document.title = `AnantSAT-II · ${TAB_NAME[SOLO] || SOLO}`; }
   buildInputs();
+  sites = new Sites($('sites'), { onchange: () => { currentConfig(); schedulePlan(); }, img: EARTH_IMG, track: () => D && D.c });
+  $('patch').innerHTML = Object.entries(PATCHES).map(([k, p]) => `<option value="${k}">${esc(p.name)}</option>`).join('') + '<option value="custom">Custom (link and attitude inputs below)</option>';
+  $('patch').onchange = e => setPatch(e.target.value);
   try {
     const r = await fetch('api/config', { cache: 'no-store' });
     if (r.ok) { cfgText = await r.text(); serverMode = true; }
   } catch (e) { /* file:// or static server */ }
   if (!serverMode && window.SIM) cfgText = window.SIM.meta.config || '';
+  if (serverMode) try {
+    const r = await fetch('api/engines', { cache: 'no-store' });
+    if (r.ok) engines = await r.json();
+  } catch (e) { /* C++ server */ }
+  $('where').hidden = $('runname').hidden = $('runsbox').hidden = !engines;
+  if (engines) {
+    $('where').innerHTML = engines.map(e => `<option value="${e.id}">Run on ${esc(e.name)}</option>`).join('');
+    $('where').value = engines.at(-1).id;
+    $('runs').onclick = e => {
+      const id = e.target.closest('[data-id]')?.dataset.id, act = e.target.dataset.run;
+      if (act === 'open') openRun(id);
+      if (act === 'cancel') post(`api/cancel?id=${id}`).then(pollRuns, err => setStatus(err.message, true));
+    };
+    if (!SOLO) pollRuns();
+  }
   cfgDefault = cfgText;
-  $('adv').value = cfgText;
-  inputsFromConfig(cfgText);
-  if (!serverMode) setStatus('Viewing a saved run. For live runs start  ./build/cubesat_sim --serve  and open http://127.0.0.1:8080');
+  setConfig(cfgText);
+  $('inputs').addEventListener('change', () => { $('patch').value = patchOf(currentConfig()); schedulePlan(); });
+  if (!serverMode) setStatus('Viewing a saved run. For live runs start  .venv/bin/python basilisk/serve.py  and open http://127.0.0.1:8080');
 
   document.querySelectorAll('#tabs [data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
   $('popout').onclick = () => window.open(`index.html?view=${active}`, `anantsat_${active}`, 'width=1200,height=800');
@@ -1185,16 +1326,13 @@ async function init() {
 
   $('run').onclick = runEngine;
   const setFlight = start => {
-    cfgText = iniSet(configFromInputs($('adv').value || cfgText), 'flightplan', 'start', start);
-    $('adv').value = cfgText;
-    document.querySelectorAll('[data-flight]').forEach(b => b.classList.toggle('on', b.dataset.flight === start));
+    setConfig(iniSet(currentConfig(), 'flightplan', 'start', start));
   };
-  document.querySelectorAll('[data-flight]').forEach(b => b.onclick = () => { setFlight(b.dataset.flight); simT = 0; runEngine(); });
-  const fs0 = iniGet(cfgText, 'flightplan', 'start') || 'mission';
-  document.querySelectorAll('[data-flight]').forEach(b => b.classList.toggle('on', b.dataset.flight === fs0));
-  $('reset').onclick = () => { cfgText = cfgDefault; $('adv').value = cfgText; inputsFromConfig(cfgText); setStatus('Inputs reset to the configuration file'); };
-  $('advbtn').onclick = () => { $('adv').value = configFromInputs($('adv').value || cfgText); $('adv').hidden = !$('adv').hidden; };
-  $('adv').onchange = () => { cfgText = $('adv').value; inputsFromConfig(cfgText); };
+  // The C++ engine takes a second, so it runs at once; a Basilisk run waits for the Run button
+  document.querySelectorAll('[data-flight]').forEach(b => b.onclick = () => { setFlight(b.dataset.flight); if (!engines) { simT = 0; runEngine(); } });
+  $('reset').onclick = () => { setConfig(cfgDefault); setStatus('Inputs reset to the configuration file'); };
+  $('advbtn').onclick = () => { currentConfig(); $('adv').hidden = !$('adv').hidden; };
+  $('adv').onchange = () => setConfig($('adv').value);
   $('download').onclick = () => exportData('config');
   const sso = fieldEls.find(f => f.key === 'orbit.sun_synchronous');
   const inc = fieldEls.find(f => f.key === 'orbit.inclination_deg');
@@ -1231,7 +1369,7 @@ async function init() {
   const src = (SOLO && window.opener?.__SIM) || window.SIM;
   showTab(SOLO || location.hash.slice(1) || 'orbit');
   if (src) load(src, src.meta.console || '');
-  else if (serverMode) runEngine();
+  else if (serverMode && !engines) runEngine();
   else toast('No run yet: run python basilisk/run.py, then reload (or Export -> Open a run file)');
   requestAnimationFrame(frame);
 }

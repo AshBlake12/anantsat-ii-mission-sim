@@ -264,6 +264,7 @@ def load_params(path_or_ini) -> Params:
         p_pdeploy=ini.num("flightplan.panel_deploy_w", 2.0), s_pdeploy=ini.num("flightplan.panel_deploy_s", 10),
         p_mdeploy=ini.num("flightplan.mag_deploy_w", 0.0), s_mdeploy=ini.num("flightplan.mag_deploy_s", 0),
         p_adeploy=ini.num("flightplan.antenna_deploy_w", 2.0), s_adeploy=ini.num("flightplan.antenna_deploy_s", 10),
+        p_sdeploy=ini.num("flightplan.sband_deploy_w", 5.0), s_sdeploy=ini.num("flightplan.sband_deploy_s", 0),
         obc_in_leop=ini.flag("flightplan.obc_on_during_detumble", False),
         obc_boot_s=ini.num("flightplan.obc_boot_s", 60), release_seed=int(ini.num("flightplan.release_seed", 1)),
         w0=np.array(ini.list("flightplan.initial_omega_deg_s", [2, -2, 2])) * DEG,

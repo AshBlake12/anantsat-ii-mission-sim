@@ -362,6 +362,7 @@ static RunResult run_simulation(Ini& ini, const std::string& out_dir) {
     const double p_pdeploy = ini.num("flightplan.panel_deploy_w", 2.0), s_pdeploy = ini.num("flightplan.panel_deploy_s", 10);
     const double p_mdeploy = ini.num("flightplan.mag_deploy_w", 0.0), s_mdeploy = ini.num("flightplan.mag_deploy_s", 0);
     const double p_adeploy = ini.num("flightplan.antenna_deploy_w", 2.0), s_adeploy = ini.num("flightplan.antenna_deploy_s", 10);
+    const double p_sdeploy = ini.num("flightplan.sband_deploy_w", 5.0), s_sdeploy = ini.num("flightplan.sband_deploy_s", 0);
     const bool obc_in_leop = ini.flag("flightplan.obc_on_during_detumble", false);
     const double obc_boot_s = ini.num("flightplan.obc_boot_s", 60);
     const int release_seed = int(ini.num("flightplan.release_seed", 1));
@@ -953,6 +954,9 @@ static RunResult run_simulation(Ini& ini, const std::string& out_dir) {
         if (launch && t >= t_deploy && t < t_deploy + s_pdeploy) l_eps += p_pdeploy;
         // Burn wires fire one at a time to limit current: panels, then turnstile.
         if (launch && t >= t_deploy + s_pdeploy && t < t_deploy + s_pdeploy + s_adeploy) l_eps += p_adeploy;
+        // S-band patch flap, after the turnstile (sband_deploy_s = 0: fixed patch)
+        const double t_sband = t_deploy + s_pdeploy + s_adeploy;
+        if (launch && t >= t_sband && t < t_sband + s_sdeploy) l_eps += p_sdeploy;
         const double l_ttc = l_pa + l_bcn;
         const double l_img = imager_state == 2 ? p_img : imager_state == 1 ? p_img_idle : imager_state == 3 ? p_img_ro : 0;
         const double l_htr = eclipse ? p_heater : 0;

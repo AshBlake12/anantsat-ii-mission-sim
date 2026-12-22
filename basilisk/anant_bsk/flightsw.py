@@ -452,11 +452,14 @@ class FlightSoftware:
         if m == EPS_S1:
             if t >= fp["t_deploy"]:
                 self.eps_mode = EPS_S2
-                items = [f"panel {n}" for n in ("+X", "+Y", "-X", "-Y")] + ["UHF antenna"]
+                items = [(f"panel {n}", fp["s_pdeploy"]) for n in ("+X", "+Y", "-X", "-Y")]
+                items.append(("UHF antenna", fp["s_adeploy"]))
+                if fp["s_sdeploy"] > 0:
+                    items.append(("S-band patch", fp["s_sdeploy"]))
                 t0 = t
                 self.burn = []
-                for it in items:
-                    self.burn.append((t0, t0 + (fp["s_pdeploy"] if "panel" in it else fp["s_adeploy"]), it))
+                for it, dur in items:
+                    self.burn.append((t0, t0 + dur, it))
                     t0 = self.burn[-1][1]
                 self.burn_i = 0
                 self.deploy_tries = 1

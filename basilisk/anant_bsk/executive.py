@@ -345,7 +345,7 @@ class Executive(sysModel.SysModel):
         l_eps = L["eps_mcu_w"] + L["eps_board_w"] + L["other_w"]
         for (b0, b1, item) in fsw.burn:
             if b0 <= t < b1:
-                l_eps += fp["p_pdeploy"] if "panel" in item else fp["p_adeploy"]
+                l_eps += fp["p_pdeploy" if "panel" in item else "p_sdeploy" if "S-band" in item else "p_adeploy"]
         l_ttc = l_pa + l_bcn
         # imager ICD 055320 Table 4-13: idle (CE only), sensor enabled (FEE on, waiting), imaging, read-out
         l_img = {2: L["imager_imaging_w"], 1: L["imager_idle_w"], 3: L["imager_readout_w"]}.get(imager_state, 0.0)

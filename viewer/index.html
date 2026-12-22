@@ -100,11 +100,16 @@
           <button data-flight="launch">LEOP (from separation)</button><button data-flight="mission">Mission</button>
         </span>
         <button id="run" class="primary">Run simulation</button>
+        <select id="where" aria-label="Where to run" hidden></select>
+        <input type="text" id="runname" placeholder="Run name (optional)" aria-label="Run name" hidden>
         <button id="reset">Reset inputs</button>
         <button id="advbtn">Full configuration</button>
         <button id="download">Save sim.cfg</button>
         <span id="status"></span>
       </div>
+      <div id="runsbox" class="group" hidden><h3>Runs</h3><div id="runs"></div></div>
+      <div id="sites"></div>
+      <div class="group patchrow"><h3>S-band patch</h3><select id="patch" aria-label="S-band patch"></select></div>
       <div id="inputs"></div>
       <textarea id="adv" hidden spellcheck="false" aria-label="Full simulator configuration"></textarea>
       <h2 class="sec">Run summary</h2>
@@ -142,6 +147,8 @@
     <div class="overlay tr panel toggles">
       <button id="frame-btn">Frame: LVLH</button>
       <button id="cam-btn">Reset camera</button>
+      <label class="cad">CAD model <select id="cad-model"></select></label>
+      <div id="cad-notes" class="cadnotes"></div>
     </div>
   </section>
 

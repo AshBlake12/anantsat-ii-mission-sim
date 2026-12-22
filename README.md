@@ -134,6 +134,39 @@ The layouts differ by less than 10 % in returned data. The number and length of 
 set the volume, and the time lost turning to the station is small next to a pass. (These runs used
 the code before the band-window and sensor-power changes; neither affects the downlink.)
 
+## Sites, stations and runs from the browser
+
+```bash
+.venv/bin/python basilisk/serve.py          # then open http://127.0.0.1:8080
+```
+
+The Setup tab holds the inputs for a run:
+
+- **Imaging sites** and **Ground stations**: one row each. Type or paste one or more lines, such as
+  `Name, 26.5, 73.5`, `26°30'N 73°30'E` or a Google Maps link, or click the map. A third number is the
+  site radius in km or the station altitude in m. `Use` keeps a row in the list but leaves it out of the run.
+- **In this plan** shows the windows for each row before you run. `first at 78 h` means that this run is
+  too short to reach the site. The planner looks 15 days ahead. The camera looks at nadir only, so a small
+  site can wait for many days.
+- **S-band patch** sets the antenna axis, gain, beam width, release time and mass line together. The
+  6.3 dBi and 70 degrees of the side patch and the flap are assumptions.
+- **Run simulation** starts Basilisk in the background and lists the run. A run takes about 24 s for each
+  simulated hour. Results are in `output_bsk/<date>_<name>/`, and **Open** shows a saved run again.
+
+To run on another computer, add `--remote user@host --remote-python '~/path/to/venv/bin/python'`. It needs
+an ssh key login, rsync and Basilisk there. A remote run stops if the connection drops.
+
+## CAD model in the attitude view
+
+The Attitude tab shows the FreeCAD models A to E. The selector picks one, and E is the default: four
+wings, and the S-band patch on a flap. The wings and antennas turn on their hinges to the angles of the run. The CAD is for
+display only: power, drag and inertia use `[geometry]` and `[mass_budget]`. The CAD S-band patch
+faces +Y in model C and -Y in models A, B and D. In model E the flap opens 90 degrees and the patch
+faces -Z, like the camera. `flightplan.sband_deploy_s` adds the flap to the release sequence. The view shows a note when `antenna_axis` differs.
+
+`freecad.cmd tools/export_cad.py` makes `viewer/models/*.glb` again from the CAD folder `../AnantSAT-II_CubeSat`.
+The camera shape comes from a supplier STEP file, so check the supplier's terms before you publish the models.
+
 ## Panel angle convention
 
 The deploy angle is measured from stowed (panel flat against the side face): 90° = straight out,

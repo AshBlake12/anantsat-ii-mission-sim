@@ -14,6 +14,7 @@ Outputs:
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
@@ -94,6 +95,33 @@ def console_report(sim):
     return "\n".join(L) + "\n"
 
 
+def plan_json(P):
+    """Imaging windows and passes from the orbit prediction alone (a few seconds)."""
+    from anant_bsk import astro as A
+    from anant_bsk.planner import plan_tasks, predict_orbit
+    el = P.el
+    state = A.elements_to_state(el["a"], el["e"], el["i"], el["raan"], el["argp"], el["nu"])
+    plan = plan_tasks(P, *predict_orbit(P, *state))
+    hours, dt = P.dt * plan.N / 3600, P.dt
+    # sites without a window: hours from the start to the first one in the next 15 days
+    first = {}
+    seen = {tk.target for tk in plan.tasks if tk.type == IMAGING}
+    missed = [tg for i, tg in enumerate(P.targets) if i not in seen]
+    if missed and not P.pay["continuous"]:
+        every, P.targets, P.dt, P.duration_s = P.targets, missed, 10.0, 15 * 86400.0
+        far = plan_tasks(P, *predict_orbit(P, *state))
+        for i, tg in enumerate(missed):
+            # the grid of step P.dt covers all sites at once; a site inside a larger one can be hidden by it
+            k = [tk.k0 for tk in far.tasks if tk.type == IMAGING and tk.target == i]
+            first[tg.name] = round(k[0] * P.dt / 3600, 1) if k else None
+        P.targets, P.dt = every, dt
+    return json.dumps(dict(hours=hours, first_h=first, tasks=[
+        dict(type="imaging" if tk.type == IMAGING else "downlink",
+             label=P.targets[tk.target].name if tk.type == IMAGING else P.stations[max(0, tk.target)]["name"],
+             start=A_iso(P, tk.k0 * P.dt), seconds=(tk.k1 - tk.k0 + 1) * P.dt,
+             max_el=None if tk.type == IMAGING else round(math.degrees(tk.max_el), 1)) for tk in plan.tasks]))
+
+
 def A_iso(P, t):
     from anant_bsk import astro as A
     return A.jd_to_iso(P.jd0 + t / 86400.0)[:19]
@@ -112,10 +140,14 @@ def main():
     ap.add_argument("--command", action="append", help="telecommand: 'label=t_hours,SAFE|GO'")
     ap.add_argument("--chunk-h", type=float, default=1.0)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--plan", action="store_true", help="print the imaging windows and passes as JSON, and stop")
     args = ap.parse_args()
     txt = build_text(args.config, args)
     t0 = time.time()
     P = load_params(Ini(txt, args.config))
+    if args.plan:
+        print(plan_json(P))
+        return
     warn = finish_warnings(P)
     if warn and not args.quiet:
         print(warn, end="")
