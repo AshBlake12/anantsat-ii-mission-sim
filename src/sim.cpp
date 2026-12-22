@@ -446,7 +446,8 @@ static RunResult run_simulation(Ini& ini, const std::string& out_dir) {
         targets.push_back({name, v[0] * DEG, v[1] * DEG, v[2]});
     }
     if (img_continuous) targets.push_back({"Continuous nadir strip", 0, 0, 0});
-    res.console += ini.warn_unused({"targets"});
+    // list sections, plus the sections only the Basilisk engine (basilisk/) reads
+    res.console += ini.warn_unused({"targets", "mass_budget", "ground_stations", "basilisk", "fsw", "faults", "ground_commands"});
     if (duration_s > 30 * 86400.0) throw std::runtime_error("duration_hours limited to 30 days");
     if (dt < 0.1 || dt > 60) throw std::runtime_error("dt_s must be within 0.1 .. 60 s");
 

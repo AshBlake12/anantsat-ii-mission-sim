@@ -3,11 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CubeSat Mission Simulator</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛰️</text></svg>">
+<title>AnantSAT-II Mission Simulator</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='11' y='6' width='10' height='20' fill='none' stroke='%23efefef' stroke-width='2'/><path d='M3 12h8M21 12h8M3 20h8M21 20h8' stroke='%23338ced' stroke-width='3'/></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/font/Serif/cmun-serif.css" crossorigin="anonymous">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
-<script src="sim_data.js"></script>
+<!-- run data written by basilisk/run.py; any other run file opens from Export -> Open a run file -->
+<script src="sim_data_bsk.js" onerror="this.remove()"></script>
 <script type="importmap">
 { "imports": {
     "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
@@ -16,112 +18,165 @@
 </head>
 <body>
 <header id="head">
-  <h1>CubeSat Mission Simulator</h1>
-  <nav id="tabs" role="tablist">
+  <div class="brand">
+    <h1>AnantSAT-II <span>Mission Simulator</span></h1>
+    <div id="runline" class="runline">no run loaded</div>
+  </div>
+  <nav id="tabs" role="tablist" aria-label="Views">
     <button role="tab" data-tab="setup">Setup</button>
-    <button role="tab" data-tab="orbit">3D Orbit</button>
-    <button role="tab" data-tab="ground">Groundtrack</button>
+    <button role="tab" data-tab="orbit">Orbit</button>
+    <button role="tab" data-tab="ground">Ground track</button>
     <button role="tab" data-tab="attitude">Attitude</button>
-    <button role="tab" data-tab="plots">Plots</button>
+    <button role="tab" data-tab="plots">Figures</button>
+    <button role="tab" data-tab="fsw">Flight software</button>
     <button role="tab" data-tab="telemetry">Telemetry</button>
-    <button role="tab" data-tab="report">Windows &amp; Report</button>
-    <button id="popout" title="Open the current tab in its own window (stays in sync)">Open in new window &#x29C9;</button>
+    <button role="tab" data-tab="report">Report</button>
   </nav>
+  <div class="headtools">
+    <button id="shot" class="tool" title="Save a screenshot of the current view (S)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h3l1.5-2h5L14 6h3v10H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="10" cy="11" r="3.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+      Screenshot
+    </button>
+    <div class="menu">
+      <button id="exportbtn" class="tool" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M6 9l4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Export
+      </button>
+      <div id="exportmenu" class="menupanel" role="menu" hidden>
+        <div class="mh">Image</div>
+        <button data-exp="shot">Screenshot of this view <kbd>S</kbd></button>
+        <button data-exp="figs-svg">All open figures &middot; SVG</button>
+        <button data-exp="figs-png">All open figures &middot; PNG (3&times;)</button>
+        <button data-exp="print">Print / save as PDF</button>
+        <div class="mh">Data</div>
+        <button data-exp="timeline">Timeline &middot; CSV (all columns)</button>
+        <button data-exp="events">Events &middot; CSV</button>
+        <button data-exp="tasks">Planned windows &middot; CSV</button>
+        <button data-exp="transitions">OBC transitions &middot; CSV</button>
+        <button data-exp="captures">Captures &middot; CSV</button>
+        <button data-exp="summary">Summary &middot; JSON</button>
+        <button data-exp="config">Configuration &middot; sim.cfg</button>
+        <div class="mh">Run</div>
+        <button data-exp="load">Open a run file&hellip; (sim_data*.js)</button>
+      </div>
+    </div>
+    <button id="popout" class="tool" title="Open this view in its own window (stays in sync)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 3h6v6M17 3l-7 7M14 12v5H3V6h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <input type="file" id="loadfile" accept=".js,.json" hidden>
+  </div>
 </header>
 
 <div id="player">
-  <button id="animate" class="play">&#9654; Play</button>
-  <span id="clock">--</span>
-  <input type="range" id="slider" min="0" max="10000" value="0" aria-label="Simulation time">
-  <label>speed
-    <select id="speed">
+  <button id="animate" class="play" aria-label="Play">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path id="playicon" d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
+  </button>
+  <div class="clock"><span id="clock">&mdash;</span><span id="tplus"></span></div>
+  <div class="scrub">
+    <canvas id="modestrip" aria-hidden="true"></canvas>
+    <input type="range" id="slider" min="0" max="10000" value="0" aria-label="Simulation time">
+  </div>
+  <label class="speed">
+    <select id="speed" aria-label="Playback speed">
       <option value="1">1&times;</option><option value="10">10&times;</option><option value="30">30&times;</option>
       <option value="60" selected>60&times;</option><option value="120">120&times;</option><option value="300">300&times;</option>
       <option value="600">600&times;</option><option value="1800">1800&times;</option>
     </select>
   </label>
-  <span class="jumps">
-    <button data-jump="pass">pass &#x23ED;</button>
-    <button data-jump="imaging">imaging &#x23ED;</button>
-    <button data-jump="eclipse">eclipse &#x23ED;</button>
-    <button data-jump="phase">phase &#x23ED;</button>
+  <span class="jumps" aria-label="Jump to next">
+    <span class="jl">next</span>
+    <button data-jump="pass">pass</button><button data-jump="imaging">imaging</button>
+    <button data-jump="eclipse">eclipse</button><button data-jump="phase">mode change</button>
   </span>
-  <span id="modebadge"></span>
+  <span id="modebadge" class="badge"></span>
 </div>
 
 <main>
   <!-- SETUP -------------------------------------------------------------->
   <section id="tab-setup" class="tab">
-    <div class="subtitle">3U hyperspectral CubeSat &middot; C++ engine: J2&ndash;J6 + drag &middot; IGRF-14 &middot; B-dot detumbling &middot; ray-cast panel shadowing &middot; albedo &middot; wheels &middot; S-band link</div>
-    <div class="btnrow">
-      <span class="seg" role="group" aria-label="Flight plan">
-        <button data-flight="launch">Detumbling (LEOP) mode</button><button data-flight="mission">Mission mode</button>
-      </span>
-      <button id="run">Run Simulation!</button>
-      <button id="reset">Reset</button>
-      <button id="advbtn">Advanced config</button>
-      <button id="download">Save config</button>
-      <span id="status"></span>
+    <div class="page">
+      <div class="setupbar">
+        <span class="seg" role="group" aria-label="Flight plan">
+          <button data-flight="launch">LEOP (from separation)</button><button data-flight="mission">Mission</button>
+        </span>
+        <button id="run" class="primary">Run simulation</button>
+        <button id="reset">Reset inputs</button>
+        <button id="advbtn">Full configuration</button>
+        <button id="download">Save sim.cfg</button>
+        <span id="status"></span>
+      </div>
+      <div id="inputs"></div>
+      <textarea id="adv" hidden spellcheck="false" aria-label="Full simulator configuration"></textarea>
+      <h2 class="sec">Run summary</h2>
+      <div id="summary"></div>
     </div>
-    <div id="inputs"></div>
-    <textarea id="adv" hidden spellcheck="false" aria-label="Full simulator configuration"></textarea>
-    <div id="summary"></div>
   </section>
 
   <!-- 3D ORBIT ----------------------------------------------------------->
   <section id="tab-orbit" class="tab view">
     <div id="orbitview" class="stage"></div>
-    <div class="overlay tl" id="orbithud"></div>
-    <div class="overlay tr">
+    <div class="overlay tl panel" id="orbithud"></div>
+    <div class="overlay tr panel toggles">
       <label><input type="checkbox" id="tg-full" checked> full orbit</label>
       <label><input type="checkbox" id="tg-sun" checked> Sun vector</label>
       <label><input type="checkbox" id="tg-eq"> equatorial plane</label>
-      <label><input type="checkbox" id="tg-follow"> follow CubeSat</label>
+      <label><input type="checkbox" id="tg-follow"> follow spacecraft</label>
     </div>
   </section>
 
   <!-- GROUNDTRACK -------------------------------------------------------->
   <section id="tab-ground" class="tab view">
     <div class="stage"><div id="gt"></div><canvas id="gtover"></canvas></div>
-    <div class="overlay tr">
-      <label><input type="checkbox" id="tg-gscone" checked> GS visibility</label>
-      <label><input type="checkbox" id="tg-term" checked> day/night line</label>
-      <label><input type="checkbox" id="tg-foot" checked> footprint</label>
+    <div class="overlay tr panel toggles">
+      <label><input type="checkbox" id="tg-gscone" checked> station visibility</label>
+      <label><input type="checkbox" id="tg-term" checked> terminator</label>
+      <label><input type="checkbox" id="tg-foot" checked> horizon footprint</label>
+      <label><input type="checkbox" id="tg-names"> target names</label>
     </div>
   </section>
 
   <!-- ATTITUDE ----------------------------------------------------------->
   <section id="tab-attitude" class="tab view">
     <div id="att" class="stage"></div>
-    <div class="overlay tl" id="hud"></div>
-    <div class="overlay tr">
+    <div class="overlay tl panel" id="hud"></div>
+    <div class="overlay tr panel toggles">
       <button id="frame-btn">Frame: LVLH</button>
       <button id="cam-btn">Reset camera</button>
     </div>
   </section>
 
-  <!-- PLOTS -------------------------------------------------------------->
+  <!-- FIGURES ------------------------------------------------------------>
   <section id="tab-plots" class="tab">
-    <div id="plotpick"></div>
-    <div id="plotgrid"></div>
+    <div class="page wide">
+      <div id="plotpick" class="chips" aria-label="Figures to show"></div>
+      <div id="plotgrid"></div>
+    </div>
+  </section>
+
+  <!-- FLIGHT SOFTWARE ---------------------------------------------------->
+  <section id="tab-fsw" class="tab">
+    <div class="page wide" id="fswpage"></div>
   </section>
 
   <!-- TELEMETRY ---------------------------------------------------------->
   <section id="tab-telemetry" class="tab">
-    <div id="telemetry"></div>
+    <div class="page wide"><div id="telemetry"></div></div>
   </section>
 
   <!-- REPORT ------------------------------------------------------------->
   <section id="tab-report" class="tab">
-    <div class="cols">
-      <div class="card"><div class="cardtitle">Planned windows (click to jump)</div><div id="tasks"></div></div>
-      <div class="card"><div class="cardtitle">Events</div><div id="events"></div></div>
+    <div class="page wide">
+      <div class="cols">
+        <figure class="card"><figcaption>Planned windows <small>click a row to jump</small></figcaption><div id="tasks" class="scroll"></div></figure>
+        <figure class="card"><figcaption>Events</figcaption><div id="events" class="scroll"></div></figure>
+      </div>
+      <figure class="card"><figcaption>Engine report</figcaption><pre id="console"></pre></figure>
     </div>
-    <div class="card"><div class="cardtitle">C++ engine report</div><pre id="console"></pre></div>
   </section>
 </main>
 
-<div id="legend"></div>
+<footer id="legend" aria-label="Pointing mode legend"></footer>
+<div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -94,7 +94,7 @@ export class AttitudeView {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     el.appendChild(this.renderer.domElement);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x000000);
+    this.scene.background = new THREE.Color(0x0b0b0b);
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.05, 30000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;

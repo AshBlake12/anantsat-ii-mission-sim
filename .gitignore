@@ -4,3 +4,6 @@ viewer/sim_data.js
 docs/*.zip
 *.o
 .DS_Store
+viewer/sim_data_bsk.js
+output_bsk/
+__pycache__/

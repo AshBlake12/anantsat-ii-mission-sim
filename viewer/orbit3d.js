@@ -41,7 +41,7 @@ export class OrbitView {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     el.appendChild(this.renderer.domElement);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x000000);
+    this.scene.background = new THREE.Color(0x0b0b0b);
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.005, 500);
     this.camera.position.set(3.2, 1.9, 3.2);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);

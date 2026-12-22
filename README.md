@@ -1,106 +1,161 @@
-# CubeSat Mission Simulator
+# AnantSAT-II Mission Simulator
 
-A C++17 mission simulator for AnantSAT-II, a 3U hyperspectral Earth-observation CubeSat (Team Anant, BITS Pilani), with an
-interactive browser front end (orbit, groundtracks, time series, and a live 3D attitude
-window of the spacecraft).
+A mission and ADCS simulator for AnantSAT-II, a 3U hyperspectral Earth-observation CubeSat (Team
+Anant, BITS Pilani), built on [Basilisk](https://hanspeterschaub.info/basilisk/) 2.12. It models
+the satellite as designed in PDR v2: rigid-body attitude dynamics with the real sensors and
+actuators, the flight software that runs the flight plan (EPS modes, OBC state table, ADCS
+functions, fault responses), and the power, payload and link budgets that follow from them.
+A browser viewer shows each run.
 
 ```
-cmake -S . -B build && cmake --build build -j
-./build/cubesat_tests                 # physics validation (50 checks)
-./build/cubesat_sim                   # run config/sim.cfg, print report, write output/ + viewer/sim_data.js
-./build/cubesat_sim --serve 8080      # web UI at http://127.0.0.1:8080 — edit inputs, "Run Simulation!"
+python3.11 -m venv .venv && .venv/bin/pip install -r basilisk/requirements.txt
+
+.venv/bin/python basilisk/run.py                            # 48 h mission -> output_bsk/ + viewer/sim_data_bsk.js
+.venv/bin/python basilisk/run.py --start launch --hours 12  # LEOP: separation, deploy, B-dot, commissioning
+.venv/bin/python basilisk/verify_flightplan.py output_bsk   # check the run against the PDR flight plan
+cd viewer && python3 -m http.server 8765                    # then open http://localhost:8765
 ```
 
-The UI is tabbed: **Setup**, **3D Orbit**, **Groundtrack**, **Attitude**, **Plots** (pick the charts you want),
-**Telemetry** and **Windows & Report**. Only the open tab renders, and "Open in new window" pops any tab into
-its own window that stays synchronised with the main clock.
-
-Opening `viewer/index.html` directly as a file shows the last CLI run. The **Run Simulation!**
-button needs `--serve`, which runs the same C++ engine on each request (local only, bound to
-127.0.0.1).
+A 48 h run takes about 17 minutes on one core. Runs are independent, so several can go in
+parallel (set `OMP_NUM_THREADS=1` for each). `--set section.key=value` overrides any
+configuration value for one run.
 
 ## What is modelled
 
 | area | model |
 |---|---|
-| orbit | RK4, zonal gravity J2–J6 (EGM-96), exponential-atmosphere drag, SSO inclination and RAAN from LTAN |
-| time / frames | IAU-82 GMST, WGS-84 geodesy, mean-of-date Sun ephemeris (Vallado Alg. 29) |
-| eclipse | conical umbra/penumbra model (Montenbruck & Gill) |
-| array geometry | 3U body plus four hinged panels at any deploy angle; front and back cells; optional body cells |
-| self-shadowing | ray-cast from a sample grid on every cell face against body and panel plates |
-| Earth light | albedo and IR by numerical integration over the visible cap, per face |
-| cells | temperature coefficient, Martin–Ruiz incidence losses, derating, MPPT |
-| panel thermal | one-node radiative balance per panel (solar, albedo, Earth IR, electrical output) |
-| battery | charge/discharge efficiency, charge limit, curtailment when full, unmet-load tracking |
-| geomagnetic field | IGRF-14 (NOAA/IAGA coefficients, degree 13, 2025 + secular variation) |
-| attitude dynamics | rigid body (Euler equations, RK4), inertia from the body + panel geometry, gravity-gradient, aero and residual-dipole torques |
-| LEOP flight plan | separation → 30 min inhibit (free tumble, stowed) → panel deploy (momentum conserved) → ADCS on + CubeMag deploy → B-dot detumble with CubeTorquers → wheels on, Sun acquisition → mission |
-| ADCS hardware | CubeSpace CubeWheel CW0017/57/162 (momentum, torque, power from spec sheet), CubeTorquer CR0002/3/4 (dipole, resistance → power), CubeMag, CubeSense Sun, CubeStar |
-| wheels | momentum bookkeeping h_w = Rᵀ H − Iω with cross-product magnetic dumping; rating exceedance flagged |
-| subsystem loads | OBC (Zynq-7020, Xiphos Q7 typical 2 W), TTC (AD9364 RX/TX + PA), ADCS, payload, EPS |
-| attitude | Sun-pointing, nadir target imaging (roll only if `payload.max_off_nadir_deg` > 0; the imager ICD requires nadir), ground-station tracking; rate- and acceleration-limited eigenaxis slews planned with lead time; safe mode with hysteresis |
-| payload | 1U pushbroom hyperspectral imager (32 bands, 30 m GSD): data rate from ground speed, GSD, binning, compression; capture into camera flash, READ OUT SESSION to OBC storage at a fixed 100 Mbit/s with a band/line selection fraction, downlink from OBC storage; Sun-exclusion (11°, 15 min) check; per-rail power and peak current for the TPP v03 rails (five switched, 3V3_AON, 5V_AON, Vsys direct) |
-| link | S-band C/N0 with antenna pattern and range, adaptive rate ladder with margin |
+| orbit | Basilisk RK4, zonal gravity J2–J6 (EGM-96), plate-model drag on an exponential atmosphere, SRP; SSO inclination and RAAN from LTAN |
+| environment | IGRF-14 field (degree 13), mean-of-date Sun, conical penumbra, Earth albedo and IR per face |
+| disturbances | gravity gradient, aerodynamic and SRP torques on the plate model of the deployed or stowed shape, residual dipole |
+| attitude dynamics | rigid body with four CubeSpace CW0017 wheels (3 + skew, friction) and three magnetorquer rods |
+| sensors | BNO055 gyro (angle random walk, bias walk) and magnetometer, CubeSense Sun (166°, +Z), six coarse Sun sensors, GNSS |
+| determination | QUEST initialisation, multiplicative EKF (attitude + gyro bias), on-board IGRF; J2 orbit propagation when GNSS is lost |
+| guidance | Sun-pointing, nadir imaging with yaw steering, ground-station tracking, safe Sun-pointing |
+| control | MRP steering with a total-rate limit, nonlinear rate servo, fine-pointing gains for imaging, null-space wheel management, magnetic unloading, B-dot |
+| capture | wheel speed hold during the capture; PDR s08 checks (pointing ≤ 1°, banding Δω ≤ 5 mdeg/s over the band window, 7.12 s at 500 km, blur ≤ 95 mdeg/s) |
+| flight software | EPS modes S1–S3 and S8 (deploy timer, burn wires, B-dot, safe-sun, survival); OBC parent with readers, input bits and a state table (stratos, PDR s07) for S4–S7; ADCS functions; heartbeat, watchdog and power-cycle fault responses; ground commands |
+| power | cells with temperature and incidence losses, self-shadowing, MPPT, battery with efficiencies and limits, panel thermal balance, per-rail loads |
+| payload | pushbroom imager (32 bands, 30 m GSD); raw scene kept in the camera flash; read-out over LVDS through the CCSDS 123.0-B-1 encoder (1.65:1) to OBC storage |
+| link | S-band C/N0 with the antenna pattern and range, adaptive rate ladder with margin |
 
-Every parameter lives in `config/sim.cfg`, tagged [S] sourced, [D] derived or [A] assumption.
-
-## Flight plan switch
-
-In the UI, **Detumbling (LEOP) mode** runs from separation (`flightplan.start = launch`); **Mission mode** starts
-already detumbled and Sun-pointing (`start = mission`). `attitude.idle_mode = nadir` keeps the imager on
-Earth between tasks; `payload.imaging_mode = continuous` images whenever the Sun is high enough.
-
-## Panel angle convention
-
-The deploy angle is measured from stowed (panel flat against the side face):
-90° = straight out, cells facing the hinge end (+Z); 135° = swept 45° further, cells tilted
-45° inward. With the Sun on +Z, a 135° panel sees the Sun at 45° incidence (cos 45° = 0.71 of
-the 90° power). Change `panel_angles_deg` (four values for +X, +Y, −X, −Y) and `hinge_end` to
-match the hardware.
+Every parameter lives in `config/sim.cfg`, tagged [S] sourced (with the document it comes from)
+or [A] assumed. The equations, with the code that implements each one, are in
+[`docs/governing_equations.md`](docs/governing_equations.md).
 
 ## Outputs
 
-`output/timeline.csv` (every field at `output_every_s`), `events.csv` (mode changes, eclipses,
-AOS/LOS, imaging), `orbits.csv` (per-orbit energy balance), `tasks.csv` (every imaging and
-downlink window with outcome).
+`output_bsk/` (`--out`):
 
-## Known simplifications
+| file | contents |
+|---|---|
+| `timeline.csv` | every state, sensor, actuator, power and data value at each step |
+| `events.csv` | mode changes, ADCS commands, faults, eclipses, passes, captures |
+| `orbits.csv` | energy balance per orbit |
+| `tasks.csv` | every imaging window and ground pass, with its outcome and the reason when skipped |
+| `fsw_transitions.csv` | every OBC state change with the row of the state table and the input bits |
+| `fsw_state_table.csv` | the state table, with how often each row was taken |
+| `captures.csv` | each capture against the PDR s08 limits |
 
-- Mean and osculating elements are not distinguished at initialisation (SSO nodal rate off by ~0.4%).
-- Drag uses a fixed mean area and a static exponential atmosphere (use `density_scale` for solar maximum).
-- Albedo is uniform (0.30); panels do not shadow Earth light; the body is not modelled thermally.
-- Attitude is kinematic (rate/acceleration limits), not a wheel-dynamics or controller model.
+The viewer file `viewer/sim_data_bsk.js` (`--viewer`) is what `viewer/index.html` loads. It is
+generated by a run and is not committed. Its tabs show the orbit, the ground track, the attitude
+in 3D, the figures, the flight software (state timeline, input bits, transitions, captures),
+telemetry and the report. Figures export as SVG, PNG or CSV, and the Screenshot button (or S)
+saves the current view.
 
-## Changes for TPP v03 (October 2026)
+## Faults and ground commands
 
-These follow the team's Technical Progress Plan, issue 03, which reviewed the published flight results of
-earlier spectral CubeSats and checked the chosen parts against their datasheets.
+In `sim.cfg` or on the command line, `--fault "label=t_hours,kind[,arg[,duration_s]]"`:
 
-| change | where | why |
+| kind | arg | effect |
 |---|---|---|
-| `geometry.failed_panels` (four flags, `1` = panel never deploys and stays stowed) | `src/sim.cpp`, `config/sim.cfg` | A flown 3U pushbroom mission lost two of four panels to non-deployment; the energy balance must be checked for one and two failed panels (TPP OI-30) |
-| New always-on `5V_AON` rail for the magnetorquer drivers, split from `3V3_AON` | `src/sim.cpp` | The coils are sized for 5 V; the DRV8830 accepts 2.75-6.8 V, so it cannot run from Vsys (TPP finding 14) |
-| `payload.compression_ratio` 4 -> 2 | `config/sim.cfg` | Lossless CCSDS-123 on a flown imager of this class gave a 50-60 % reduction, about 2:1 |
-| Notes on the S-band PA placeholder, beacon spreading factor, battery options, off-nadir roll | `config/sim.cfg` comments | The candidate PA covers 2300-2400 MHz only (OI-25); the UHF link budget needs LoRa SF >= 10 at +20 dBm; 2S4P vs 3S2P (OI-09) |
+| `obc_hang` | power cycles it survives | OBC stops; the EPS power-cycles it after the heartbeat timeout, S8 after the retries |
+| `adcs_hang` | | ADCS stops answering; the EPS power-cycles its rail and takes back the magnetorquers meanwhile |
+| `rw_off` | wheel 0–3 | wheel lost; with fewer than three wheels the EPS forces S8 |
+| `gnss_loss` | | no fix: the OBC propagates the orbit (J2) and marks image time tags degraded |
+| `fss_fail` | | fine Sun sensor lost: coarse Sun sensors only |
+| `mtq_fail` | | magnetorquers lost (no unloading) |
+| `spin` | deg/s | impulsive rate kick |
+| `soc_drop` | fraction of capacity | battery energy removed |
 
-To run the deployment-failure cases:
+`--command "label=t_hours,SAFE|GO"`: `SAFE` makes the EPS force S8; `GO` releases the payload
+after commissioning or allows the S8 exit. With no `GO` configured, the ground sends it at the
+first pass after commissioning.
 
-```
-# edit config/sim.cfg:  failed_panels = 1, 0, 0, 0   (then 1, 0, 1, 0)
-./build/cubesat_sim
-```
+## Checking a run against the flight plan
 
-The report then flags `DEPLOYMENT-FAILURE CASE` under *Array*, the DEPLOY event names the failed panels, and
-the *Rails* table lists `5V_AON` separately.
+`basilisk/verify_flightplan.py` tests a run against 24 rules from PDR v2: the modes table and
+fault table of s07, the configuration table of s03, the capture limits of s08, the wheel rating
+and rule P6 of the EPS design rules. It replays every OBC transition through the state table. A
+rule whose situation did not happen in the run is reported as not applicable, not as a pass.
 
-**Status (19 Oct 2026):** builds cleanly; `cubesat_tests` passes 55 of 55; the default 48 h run reports the
-new `5V_AON` rail (0.32 W peak, 0.06 A at 5 V). The `failed_panels` cases still need their first run.
+Results on the current code (14 runs, `config/sim.cfg` defaults; fault runs 7 h, launch 12 h, mission 48 h):
 
-`build/`, `output/` and `viewer/sim_data.js` are generated by a run and are not committed. Run the simulator
-once before opening `viewer/index.html` directly.
+| Run | Pass | Fail | Not applicable |
+|---|---|---|---|
+| mission (48 h) | 12 | 0 | 12 |
+| launch (12 h, from separation) | 13 | 1 | 10 |
+| OBC hang, once / three times | 13 / 12 | 0 / 0 | 11 / 12 |
+| ADCS hang | 13 | 0 | 11 |
+| one wheel off / two wheels off | 12 / 9 | 0 / 0 | 12 / 15 |
+| GNSS lost 2 h | 13 | 0 | 11 |
+| fine Sun sensor off | 12 | 0 | 12 |
+| magnetorquers off | 12 | 0 | 12 |
+| 10 deg/s spin | 13 | 0 | 11 |
+| battery at 60 % / 85 % at start | 11 / 8 | 0 / 0 | 13 / 16 |
+| ground SAFE command | 12 | 0 | 12 |
+
+The one failure is in the launch run: the EPS ends detumbling on the BNO055 gyro reading, which
+includes its bias, so the true rate was 0.53 deg/s when the test asked for 0.5. This is a design
+finding (the exit test should allow for the gyro bias), not a simulator fault.
+
+In the 48 h mission run all three captures pass the PDR s08 limits (worst pointing 0.67 deg, worst
+banding 4.17 mdeg/s over the 7.12 s band window, blur 15.1 mdeg/s). The camera imaged 2.60 GB raw
+(1.58 GB after compression) and 0.94 GB was downlinked, so the stored data grows by about
+0.3 GB a day with these targets.
+
+## Antenna layout
+
+`attitude.antenna_axis` sets the S-band boresight in body axes: `-Z` for the PDR v2 four-patch
+array on the panel backs (5.0 dBi, 17.2° beam), or `+X`, `-X`, `+Y`, `-Y` for a single patch on a
+side face. GS_TRACK turns the whole body to put that axis on the station.
+
+Antenna layouts compared over the 48 h mission (wheel peak is the largest wheel momentum as a share
+of the CW0017 rating):
+
+| Boresight | Gain, beam | Wheel peak | Downlink time | Data down |
+|---|---|---|---|---|
+| -Z, PDR four-patch array | 5.0 dBi, 17.2 deg | 61 % | 1618 s | 0.94 GB |
+| +X side patch | 6.3 dBi, 70 deg | 65 % | 1574 s | 0.93 GB |
+| -X side patch | 6.3 dBi, 70 deg | 63 % | 1690 s | 1.00 GB |
+| +Y side patch | 6.3 dBi, 70 deg | 60 % | 1684 s | 0.99 GB |
+| -Y side patch | 6.3 dBi, 70 deg | 61 % | 1544 s | 0.91 GB |
+
+The layouts differ by less than 10 % in returned data. The number and length of the Pilani passes
+set the volume, and the time lost turning to the station is small next to a pass. (These runs used
+the code before the band-window and sensor-power changes; neither affects the downlink.)
+
+## Panel angle convention
+
+The deploy angle is measured from stowed (panel flat against the side face): 90° = straight out,
+cells facing the hinge end (+Z); 135° = swept 45° further, cells tilted 45° inward. With the Sun
+on +Z, a 135° panel sees the Sun at 45° incidence (cos 45° = 0.71 of the 90° power). Change
+`panel_angles_deg` (four values for +X, +Y, −X, −Y) and `hinge_end` to match the hardware.
+`geometry.failed_panels` runs the cases with one or more panels that never deploy.
+
+## Known limits
+
+- The coarse Sun sensors have no albedo input, and with one sensor per face SAFE_SUN settles about 13° off the Sun (only the +Z sensor sees it inside that cone).
+- The atmosphere is a static exponential table (use `density_scale` for solar maximum).
+- Wheels are balanced unless `basilisk.rw_jitter` is on; the structure is rigid.
+- The EPS ends detumble on the BNO055 gyro reading, which includes its bias; the true rate can be slightly above 0.5 °/s at the exit.
+
+## Older C++ engine
+
+`src/`, `tests/` and `CMakeLists.txt` hold the earlier C++ engine, with kinematic attitude. It is
+no longer developed; the Basilisk engine replaces it.
 
 ## Built with Claude
 
-The simulator and the TPP v03 changes in this repository were built with
-[Claude](https://claude.com/claude-code) (Anthropic's Claude Code), working with Team Anant. Engineering
-decisions, parameter choices and verification are the team's responsibility.
+The simulator was built with [Claude](https://claude.com/claude-code) (Anthropic's Claude Code),
+working with Team Anant. Engineering decisions, parameter choices and verification are the team's
+responsibility.
